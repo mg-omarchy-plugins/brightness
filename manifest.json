@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "mg.brightness",
+  "name": "Brightness",
+  "version": "0.1.0",
+  "author": "mg",
+  "description": "A brightness slider for each attached display",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Brightness",
+    "description": "A brightness slider for each attached display",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
