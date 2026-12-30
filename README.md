@@ -1,5 +1,7 @@
 # Brightness
 
+[![Version](https://img.shields.io/github/v/release/mg-omarchy-plugins/brightness?label=version)](https://github.com/mg-omarchy-plugins/brightness/releases)
+
 A brightness icon for [Omarchy](https://omarchy.org)'s bar, with a slider for
 each attached display.
 
@@ -27,6 +29,10 @@ To open it with a key, bind `omarchy-shell mg.brightness toggle`.
 ```sh
 node --test tests/
 ```
+
+## Versions
+
+The [releases page](https://github.com/mg-omarchy-plugins/brightness/releases) says what changed in each version. The middle number goes up for new features, the last one for fixes. `omarchy plugin update mg.brightness` brings the newest.
 
 ## License
 
