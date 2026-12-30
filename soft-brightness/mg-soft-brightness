@@ -1,0 +1,157 @@
+#!/bin/bash
+# Software brightness for monitors that have no brightness control of their own.
+#
+#   mg-soft-brightness get <monitor>             Print the level, 100 when untouched.
+#   mg-soft-brightness set <monitor> <percent>   Set the level.
+#   mg-soft-brightness run <command...>          Run an Omarchy command so that its
+#                                                DDC brightness falls back to this.
+#   mg-soft-brightness key raise|lower           What the brightness keys call.
+#
+# The levels are kept in ~/.local/state/mg-soft-brightness/levels, one
+# "percent<TAB>monitor<TAB>description" line each, and applied by the dimmer
+# service.
+set -u
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/mg-soft-brightness"
+state="$state_dir/levels"
+library="${MG_SOFT_BRIGHTNESS_LIBRARY:-$HOME/.local/lib/mg-soft-brightness}"
+# Below this a screen is too dark to find the slider on again.
+minimum=10
+# How long a monitor that did not answer over DDC is taken to have none.
+no_ddc_seconds=600
+
+usage() {
+  sed -n '2,8s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+}
+
+description_of() {
+  hyprctl monitors all -j 2>/dev/null | jq -r --arg name "$1" '.[] | select(.name == $name) | .description' | head -n 1
+}
+
+level_of() {
+  local monitor="$1" description="$2" percent name saved
+  if [[ -r $state ]]; then
+    while IFS=$'\t' read -r percent name saved; do
+      if [[ $name == "$monitor" && $saved == "$description" && $percent =~ ^[0-9]+$ ]]; then
+        printf '%s\n' "$percent"
+        return
+      fi
+    done <"$state"
+  fi
+  echo 100
+}
+
+set_level() {
+  local monitor="$1" description="$2" target="$3" percent name saved temporary
+  mkdir -p "$state_dir" || return 1
+  temporary=$(mktemp "$state_dir/.levels.XXXXXX") || return 1
+  if [[ -r $state ]]; then
+    while IFS=$'\t' read -r percent name saved; do
+      [[ $name == "$monitor" ]] || printf '%s\t%s\t%s\n' "$percent" "$name" "$saved"
+    done <"$state" >"$temporary"
+  fi
+  (( target >= 100 )) || printf '%s\t%s\t%s\n' "$target" "$monitor" "$description" >>"$temporary"
+  mv "$temporary" "$state" || return 1
+  systemctl --user is-active --quiet mg-soft-brightness.service || systemctl --user start mg-soft-brightness.service 2>/dev/null || true
+}
+
+clamp() {
+  local value="$1"
+  (( value < minimum )) && value=$minimum
+  (( value > 100 )) && value=100
+  printf '%s\n' "$value"
+}
+
+with_fallback() {
+  PATH="$library/shim:$PATH" exec "$@"
+}
+
+case ${1:-} in
+get)
+  [[ -n ${2:-} ]] || usage
+  description=$(description_of "$2")
+  [[ -n $description ]] || exit 1
+  level_of "$2" "$description"
+  ;;
+
+set)
+  [[ -n ${2:-} && ${3:-} =~ ^([0-9]+)%?$ ]] || usage
+  target=$(clamp "${BASH_REMATCH[1]}")
+  description=$(description_of "$2")
+  [[ -n $description ]] || exit 1
+  set_level "$2" "$description" "$target" || exit 1
+  printf '%s\n' "$target"
+  ;;
+
+run)
+  shift
+  (( $# )) || usage
+  with_fallback "$@"
+  ;;
+
+key)
+  case ${2:-} in
+  raise) step="+5%" ;;
+  lower) step="5%-" ;;
+  *) usage ;;
+  esac
+  # The laptop's own panel keeps Omarchy's quick path through the shell.
+  focused=$(hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.focused) | .name' | head -n 1)
+  if [[ $focused =~ ^(eDP|LVDS|DSI)- ]]; then
+    exec hyprctl -q dispatch "hl.dsp.global(\"omarchy:brightness.$2\")"
+  fi
+  with_fallback omarchy-brightness-display "$step"
+  ;;
+
+# What the shim in place of omarchy-brightness-display-ddc calls, with the
+# real one's path first: the same arguments and output as the real one.
+ddc)
+  real="${2:-}"
+  monitor="${3:-}"
+  step="${4:-}"
+  [[ -n $monitor ]] || exit 1
+  description=$(description_of "$monitor")
+  [[ -n $description ]] || exit 1
+
+  marker_dir="${XDG_RUNTIME_DIR:-/tmp}/mg-soft-brightness"
+  marker="$marker_dir/${monitor//[^[:alnum:]_.-]/_}.no-ddc"
+  known_without=0
+  if [[ -r $marker && $(<"$marker") == "$description" ]] &&
+    (( $(date +%s) - $(stat -c %Y "$marker" 2>/dev/null || echo 0) < no_ddc_seconds )); then
+    known_without=1
+  fi
+
+  if (( ! known_without )) && [[ -x $real ]]; then
+    if (( ${#step} )); then output=$("$real" "$monitor" "$step"); else output=$("$real" "$monitor"); fi
+    if (( $? == 0 )); then
+      # The monitor dims itself, so nothing may be dimmed on top of that.
+      [[ $(level_of "$monitor" "$description") == 100 ]] || set_level "$monitor" "$description" 100
+      printf '%s\n' "$output"
+      exit 0
+    fi
+    mkdir -p "$marker_dir" 2>/dev/null && printf '%s\n' "$description" >"$marker"
+  fi
+
+  current=$(level_of "$monitor" "$description")
+  if [[ -z $step ]]; then
+    printf '%s\n' "$current"
+    exit 0
+  elif [[ $step =~ ^([0-9]+)%$ ]]; then
+    target="${BASH_REMATCH[1]}"
+  elif [[ $step =~ ^\+([0-9]+)%$ ]]; then
+    (( target = current + BASH_REMATCH[1] ))
+  elif [[ $step =~ ^([0-9]+)%-$ ]]; then
+    (( target = current - BASH_REMATCH[1] ))
+  else
+    exit 1
+  fi
+  target=$(clamp "$target")
+  set_level "$monitor" "$description" "$target" || exit 1
+  printf '%s\n' "$target"
+  ;;
+
+*)
+  usage
+  ;;
+esac

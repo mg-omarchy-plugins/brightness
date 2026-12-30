@@ -1,0 +1,13 @@
+[Unit]
+Description=Software brightness for monitors without a brightness control
+After=graphical-session.target
+PartOf=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+ExecStart=%h/.local/lib/mg-soft-brightness/dimmer
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,59 @@
+#!/bin/bash
+# Installs software dimming for monitors that have no brightness control of
+# their own, or removes it again. The plugin works without it. No root.
+set -euo pipefail
+
+here="$(dirname "$(readlink -f "$0")")/soft-brightness"
+home="${HOME:?}"
+library="$home/.local/lib/mg-soft-brightness"
+command="$home/.local/bin/mg-soft-brightness"
+unit="$home/.config/systemd/user/mg-soft-brightness.service"
+service=mg-soft-brightness.service
+
+case ${1:-} in
+install)
+  for tool in gcc wayland-scanner pkg-config jq; do
+    command -v "$tool" >/dev/null || { echo "Needs $tool: omarchy pkg add gcc wayland pkgconf jq" >&2; exit 1; }
+  done
+
+  build=$(mktemp -d)
+  trap 'rm -rf "${build:?}"' EXIT
+  protocol="$here/wlr-gamma-control-unstable-v1.xml"
+  wayland-scanner client-header "$protocol" "$build/wlr-gamma-control-unstable-v1-client-protocol.h"
+  wayland-scanner private-code "$protocol" "$build/protocol.c"
+  # shellcheck disable=SC2046
+  gcc -O2 -Wall -I"$build" -o "$build/dimmer" "$here/dimmer.c" "$build/protocol.c" $(pkg-config --cflags --libs wayland-client)
+
+  install -D -m 0755 "$build/dimmer" "$library/dimmer"
+  install -D -m 0755 "$here/omarchy-brightness-display-ddc" "$library/shim/omarchy-brightness-display-ddc"
+  install -D -m 0755 "$here/mg-soft-brightness" "$command"
+  install -D -m 0644 "$here/$service" "$unit"
+  systemctl --user daemon-reload
+  systemctl --user enable --quiet "$service"
+  systemctl --user restart "$service"
+
+  cat <<'NOTE'
+Installed. Monitors without a brightness control now have a slider too.
+For the brightness keys, add to ~/.config/hypr/bindings.lua:
+  o.rebind("XF86MonBrightnessUp", "Brightness up", "mg-soft-brightness key raise", { locked = true, repeating = true })
+  o.rebind("XF86MonBrightnessDown", "Brightness down", "mg-soft-brightness key lower", { locked = true, repeating = true })
+NOTE
+  ;;
+
+remove)
+  systemctl --user disable --quiet --now "$service" 2>/dev/null || true
+  rm -f "${unit:?}" "${command:?}" "${library:?}/dimmer" "${library:?}/shim/omarchy-brightness-display-ddc"
+  for folder in "$library/shim" "$library"; do
+    if [[ -d $folder ]]; then rmdir --ignore-fail-on-non-empty "$folder"; fi
+  done
+  state="${XDG_STATE_HOME:-$home/.local/state}/mg-soft-brightness"
+  rm -f "${state:?}/levels"
+  systemctl --user daemon-reload
+  echo "Removed. If you added the two brightness key lines to ~/.config/hypr/bindings.lua, take them out."
+  ;;
+
+*)
+  echo "Usage: setup install|remove" >&2
+  exit 2
+  ;;
+esac

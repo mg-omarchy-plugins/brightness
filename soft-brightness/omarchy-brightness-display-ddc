@@ -1,0 +1,13 @@
+#!/bin/bash
+# Stands in for Omarchy's omarchy-brightness-display-ddc while a command runs
+# under "mg-soft-brightness run": the real one is tried first, and a monitor
+# that does not answer over DDC is dimmed in software instead.
+here=$(dirname "$(readlink -f "$0")")
+real=""
+IFS=: read -ra directories <<<"$PATH"
+for directory in "${directories[@]}"; do
+  [[ -n $directory && ! $directory -ef $here && -x $directory/omarchy-brightness-display-ddc ]] || continue
+  real="$directory/omarchy-brightness-display-ddc"
+  break
+done
+exec mg-soft-brightness ddc "$real" "$@"

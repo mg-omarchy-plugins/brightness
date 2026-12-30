@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "mg.brightness",
   "name": "Brightness",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "mg",
   "description": "A brightness slider for each attached display",
   "kinds": [
